@@ -1,6 +1,7 @@
 package cl.clientelitle.iptvplayerlite
 
 import android.net.Uri
+import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
@@ -28,7 +29,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var searchInput: EditText
     private lateinit var channelList: LinearLayout
     private lateinit var categoryBar: LinearLayout
-    private var channels: List<TvChannel> = emptyList()
+    private val officialChannels = listOf(
+        TvChannel("TVN y señales TVN", "https://www.tvn.cl/en-vivo", "Señales oficiales"),
+        TvChannel("NTV", "https://www.tvn.cl/senal-ntv", "Señales oficiales"),
+        TvChannel("Mega", "https://www.mega.cl/senal-en-vivo/", "Señales oficiales"),
+        TvChannel("Chilevisión", "https://www.chilevision.cl/senal-online", "Señales oficiales"),
+        TvChannel("Canal 13 y T13", "https://www.13.cl/en-vivo", "Señales oficiales"),
+        TvChannel("TV+", "https://tvmas.tv/page/en-vivo", "Señales oficiales")
+    )
+    private var channels: List<TvChannel> = officialChannels
     private var selectedCategory: String = ALL_CATEGORY
 
     private val openPlaylist = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -56,7 +65,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { openPlaylist.launch(arrayOf("text/*", "application/*")) }
         }
         status = TextView(this).apply {
-            text = "Importa una lista M3U autorizada para cargar el catálogo."
+            text = "Señales oficiales disponibles. Importa además tu lista M3U."
             textSize = 13f
             setTextColor(0xFFDDDDDD.toInt())
             setPadding(4)
@@ -123,12 +132,12 @@ class MainActivity : AppCompatActivity() {
             status.text = "No se encontraron canales HTTPS válidos en la lista."
             return
         }
-        channels = parsed
+        channels = (officialChannels + parsed).distinctBy { it.url }
         selectedCategory = ALL_CATEGORY
         searchInput.setText("")
         renderCategories()
         renderChannels()
-        status.text = "Catálogo cargado: ${channels.size} canales."
+        status.text = "Catálogo disponible: ${channels.size} señales."
     }
 
     private fun renderCategories() {
@@ -159,7 +168,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (visible.isEmpty()) {
             val empty = TextView(this).apply {
-                text = if (channels.isEmpty()) "El catálogo aparecerá aquí después de importar una lista."
+                text = if (channels.isEmpty()) "No hay canales disponibles."
                     else "No hay canales para este filtro."
                 setTextColor(0xFFBBBBBB.toInt())
                 setPadding(16)
@@ -206,6 +215,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun playChannel(channel: TvChannel) {
+        if (channel.category == "Señales oficiales") {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(channel.url)))
+            }.onFailure {
+                status.text = "No se pudo abrir la señal oficial."
+            }
+            return
+        }
         val uri = Uri.parse(channel.url)
         if (uri.scheme != "https" || uri.host.isNullOrBlank()) {
             status.text = "Dirección no válida: solo se admiten streams HTTPS."
