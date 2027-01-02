@@ -10,7 +10,7 @@ data class TvChannel(
 )
 
 object M3uParser {
-    private val attribute = Regex("""([\\w-]+)="([^"]*)"""")
+    private val attribute = Regex("""([\w-]+)="([^"]*)"""")
 
     fun parse(text: String): List<TvChannel> {
         val result = linkedMapOf<String, TvChannel>()
