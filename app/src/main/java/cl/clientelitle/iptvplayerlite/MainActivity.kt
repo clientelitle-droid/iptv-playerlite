@@ -2,11 +2,16 @@ package cl.clientelitle.iptvplayerlite
 
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.setPadding
 import androidx.media3.common.MediaItem
@@ -14,64 +19,196 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import coil.load
 
 class MainActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
     private lateinit var playerView: PlayerView
     private lateinit var status: TextView
-    private lateinit var urlInput: EditText
+    private lateinit var searchInput: EditText
+    private lateinit var channelList: LinearLayout
+    private lateinit var categoryBar: LinearLayout
+    private var channels: List<TvChannel> = emptyList()
+    private var selectedCategory: String = ALL_CATEGORY
+
+    private val openPlaylist = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importPlaylist(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        buildInterface()
+    }
+
+    private fun buildInterface() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16)
+            setPadding(12)
             setBackgroundColor(0xFF101116.toInt())
         }
         val heading = TextView(this).apply {
-            text = "IPTV Player Lite · Prueba HLS"
-            textSize = 20f
+            text = "IPTV Player Lite"
+            textSize = 22f
             setTextColor(0xFFFFFFFF.toInt())
         }
-        urlInput = EditText(this).apply {
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFFAAAAAA.toInt())
-            hint = "https://servidor/playlist.m3u8"
-            setSingleLine(true)
-            setText(DEFAULT_STREAM)
-        }
-        val play = Button(this).apply {
-            text = "Reproducir URL"
-            setOnClickListener { playUrl(urlInput.text.toString().trim()) }
-        }
-        val stop = Button(this).apply {
-            text = "Detener"
-            setOnClickListener { player?.stop(); status.text = "Detenido" }
+        val import = Button(this).apply {
+            text = "Importar lista M3U"
+            setOnClickListener { openPlaylist.launch(arrayOf("text/*", "application/*")) }
         }
         status = TextView(this).apply {
-            text = "Introduce una URL HTTPS HLS autorizada."
+            text = "Importa una lista M3U autorizada para cargar el catálogo."
+            textSize = 13f
             setTextColor(0xFFDDDDDD.toInt())
+            setPadding(4)
         }
-        playerView = PlayerView(this).apply {
-            useController = true
+        categoryBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val categoryScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(categoryBar)
+        }
+        searchInput = EditText(this).apply {
+            hint = "Buscar canal"
+            setSingleLine(true)
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFFAAAAAA.toInt())
+            addTextChangedListener(SimpleTextWatcher { renderChannels() })
+        }
+        channelList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(2)
+        }
+        val listScroll = ScrollView(this).apply {
+            addView(channelList)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
         }
+        playerView = PlayerView(this).apply {
+            useController = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(210)
+            )
+        }
+        val stop = Button(this).apply {
+            text = "Detener reproducción"
+            setOnClickListener {
+                player?.stop()
+                status.text = "Reproducción detenida."
+            }
+        }
         root.addView(heading)
-        root.addView(urlInput)
-        root.addView(play)
-        root.addView(stop)
+        root.addView(import)
         root.addView(status)
+        root.addView(categoryScroll)
+        root.addView(searchInput)
+        root.addView(listScroll)
         root.addView(playerView)
+        root.addView(stop)
         setContentView(root)
+        renderCategories()
+        renderChannels()
     }
 
-    private fun playUrl(raw: String) {
-        val uri = runCatching { Uri.parse(raw) }.getOrNull()
-        if (uri == null || uri.scheme != "https" || uri.host.isNullOrBlank() ||
-            !uri.path.orEmpty().contains(".m3u8", ignoreCase = true)) {
-            status.text = "URL no válida: utiliza una dirección HTTPS .m3u8."
+    private fun importPlaylist(uri: Uri) {
+        status.text = "Leyendo lista…"
+        val content = runCatching {
+            contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        }.getOrNull()
+        if (content.isNullOrBlank()) {
+            status.text = "No se pudo leer el archivo seleccionado."
+            return
+        }
+        val parsed = M3uParser.parse(content)
+        if (parsed.isEmpty()) {
+            status.text = "No se encontraron canales HTTPS válidos en la lista."
+            return
+        }
+        channels = parsed
+        selectedCategory = ALL_CATEGORY
+        searchInput.setText("")
+        renderCategories()
+        renderChannels()
+        status.text = "Catálogo cargado: ${channels.size} canales."
+    }
+
+    private fun renderCategories() {
+        categoryBar.removeAllViews()
+        val categories = listOf(ALL_CATEGORY) + channels.map { it.category }.distinct().sorted()
+        categories.forEach { category ->
+            val button = Button(this).apply {
+                text = if (category == ALL_CATEGORY) "Todos" else category
+                isAllCaps = false
+                alpha = if (category == selectedCategory) 1f else 0.72f
+                setOnClickListener {
+                    selectedCategory = category
+                    renderCategories()
+                    renderChannels()
+                }
+            }
+            categoryBar.addView(button)
+        }
+    }
+
+    private fun renderChannels() {
+        if (!::channelList.isInitialized) return
+        channelList.removeAllViews()
+        val query = searchInput.text?.toString()?.trim().orEmpty()
+        val visible = channels.filter {
+            (selectedCategory == ALL_CATEGORY || it.category == selectedCategory) &&
+                (query.isBlank() || it.name.contains(query, ignoreCase = true))
+        }
+        if (visible.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = if (channels.isEmpty()) "El catálogo aparecerá aquí después de importar una lista."
+                    else "No hay canales para este filtro."
+                setTextColor(0xFFBBBBBB.toInt())
+                setPadding(16)
+            }
+            channelList.addView(empty)
+            return
+        }
+        visible.forEach { channel ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(8)
+                setBackgroundColor(0xFF1B1D25.toInt())
+            }
+            val logo = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                if (!channel.logo.isNullOrBlank() && channel.logo.startsWith("https://")) {
+                    load(channel.logo)
+                } else {
+                    setImageResource(android.R.drawable.ic_media_play)
+                }
+            }
+            val details = TextView(this).apply {
+                text = "${channel.name}\n${channel.category}"
+                textSize = 14f
+                setTextColor(0xFFFFFFFF.toInt())
+                setPadding(12, 8, 8, 8)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val play = Button(this).apply {
+                text = "Ver"
+                setOnClickListener { playChannel(channel) }
+            }
+            row.addView(logo)
+            row.addView(details)
+            row.addView(play)
+            row.setOnClickListener { playChannel(channel) }
+            val params = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(5) }
+            channelList.addView(row, params)
+        }
+    }
+
+    private fun playChannel(channel: TvChannel) {
+        val uri = Uri.parse(channel.url)
+        if (uri.scheme != "https" || uri.host.isNullOrBlank()) {
+            status.text = "Dirección no válida: solo se admiten streams HTTPS."
             return
         }
         val exo = player ?: ExoPlayer.Builder(this).build().also { created ->
@@ -80,8 +217,8 @@ class MainActivity : AppCompatActivity() {
             created.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     status.text = when (playbackState) {
-                        Player.STATE_BUFFERING -> "Cargando stream…"
-                        Player.STATE_READY -> "Stream preparado."
+                        Player.STATE_BUFFERING -> "Cargando: ${channel.name}…"
+                        Player.STATE_READY -> "Reproduciendo: ${channel.name}"
                         Player.STATE_ENDED -> "Reproducción finalizada."
                         else -> status.text
                     }
@@ -91,11 +228,13 @@ class MainActivity : AppCompatActivity() {
                 }
             })
         }
-        status.text = "Conectando…"
+        status.text = "Conectando con ${channel.name}…"
         exo.setMediaItem(MediaItem.fromUri(uri))
         exo.prepare()
         exo.playWhenReady = true
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onStop() {
         super.onStop()
@@ -110,6 +249,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val DEFAULT_STREAM = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+        private const val ALL_CATEGORY = "Todos"
     }
 }
